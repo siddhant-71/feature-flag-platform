@@ -625,12 +625,14 @@ Switch names and audit logs use **date-based IDs** (e.g. `payment-2026-11-01`) s
 | **Metrics from apps** | **OpenTelemetry** | Standard way for apps to send errors and metrics |
 | **Metrics storage + charts** | **Prometheus + Grafana** | Stores numbers and draws live charts |
 | **Stale Flag Cleaner** | **go/ast** | Go's built-in code reader: finds and removes old flags |
-| **Containers** | **Docker + Docker Compose** | One command starts the whole system |
+| **Containers** | **Docker + Docker Compose** | One command starts the whole system (while building) |
+| **Orchestration** | **Kubernetes (k3s)** | Runs everything in production; restarts, scaling, rolling updates |
+| **Continuous delivery** | **Argo CD** (GitOps) | Watches Git and keeps the cluster matching it; deploys on every push |
 | **Unit tests** | **Go `testing`** | Built in |
 | **Speed tests** | **Go benchmarks** (`go test -bench`) | Proves "< 1 µs per check" |
 | **Load tests** | **k6** | Proves "100K connections" and "< 100 ms propagation" |
-| **CI/CD** | **GitHub Actions** | Runs tests, builds images, publishes the SDK |
-| **Hosting** | **Azure** (or any cloud) | Fits SQL Server; has a student free tier |
+| **CI** | **GitHub Actions** | Runs tests, builds images, pushes them to GHCR, publishes the SDK |
+| **Hosting** | **Oracle Cloud free VM** (k3s) + **Azure SQL** | Free forever compute; database stays on Azure SQL's free offer |
 | **Secrets** | **Environment variables / `.env`** | DB and Redis passwords never in code |
 
 ---
@@ -724,7 +726,11 @@ RealTimeBid/
 │
 ├── loadtest/                    ← k6 scripts
 │
-└── .github/workflows/           ← CI/CD
+├── deploy/
+│   ├── prometheus/              ← local Prometheus settings
+│   └── k8s/                     ← Kubernetes files Argo CD deploys (Week 9)
+│
+└── .github/workflows/           ← CI (tests, images, tag bump)
 ```
 
 ---
@@ -742,27 +748,80 @@ RealTimeBid/
 | **6** | **Traffic router (build canary)**: same engine drives old/new build split | Canary works for both flags and builds |
 | **7** | **Dashboard**: switches, live rollout progress, health reports, audit history | Can watch a rollout live in the browser |
 | **8** | **Stale Flag Cleaner, load tests, OpenFeature, polish, demo video, README** | Resume numbers proven |
-| **9** | **Go live**: deploy to a cloud server with our own domain (see 17.1) | Public link like `https://grafana.siddyflags.dev` on the resume |
+| **9** | **Go live on Kubernetes + Argo CD (GitOps)**: deploy everything to k3s on a free cloud VM with our own domain (see 17.1) | A `git push` deploys by itself; public link like `https://grafana.siddyflags.dev` on the resume |
+| **Later** | **Projects (multi-tenancy)**: flags and API keys belong to a project + environment (see 17.2) | An SDK downloads and receives only its own project's flags |
 
-### 17.1 Going Live (later, after Week 8)
+### 17.1 Going Live on Kubernetes + Argo CD (Week 9)
 
-During building (Weeks 0–8), **everything runs locally in Docker**: platform, Redis, Prometheus and Grafana. At the end, we put it online.
+During building (Weeks 0–8), **everything runs locally in Docker Compose**: platform, Redis, Prometheus and Grafana. In Week 9 it all moves to **Kubernetes**, deployed by **Argo CD** (GitOps: Git is the single source of truth, and the cluster copies whatever Git says).
+
+**What runs where:**
+
+| Part | Where |
+|---|---|
+| API, Stream servers, Canary Engine, Traffic Router, Dashboard, Demo App | Kubernetes **Deployments** (Stream servers: 2+ replicas; Canary Engine: 2 replicas, the Redis leader lock picks one) |
+| Redis | Kubernetes **StatefulSet** (private, inside the cluster only) |
+| Prometheus + Grafana | Kubernetes, via the `kube-prometheus-stack` Helm chart |
+| Argo CD | Kubernetes (`argocd` namespace) |
+| Database | **Stays on hosted Azure SQL** (not in the cluster) |
+
+**The CI/CD flow:**
+
+```
+git push ──► GitHub Actions (CI) ──► run tests ──► build Docker images ──► push to GHCR
+                                                                              │
+                                     update image tag in deploy/k8s/ (commit) ◄┘
+                                                    │
+                     Argo CD (CD) sees the Git change ──► syncs the cluster ──► new version live
+```
+
+1. **CI (GitHub Actions):** on every push to `main`, run `go test`, build one image per program, push them to **GitHub Container Registry (GHCR)**, then write the new image tag into the Kubernetes files in `deploy/k8s/`.
+2. **CD (Argo CD):** watches `deploy/k8s/` in GitHub. When it changes, Argo CD applies it to the cluster. If someone changes the cluster by hand, Argo CD puts it back to match Git (**self-healing**).
+3. **Rollback of a bad deploy:** `git revert` the commit, and Argo CD rolls the cluster back.
+
+**Steps:**
 
 | Step | What we do | Notes |
 |---|---|---|
-| 1 | **Rent a small server (VPS)** | Oracle Cloud free tier (free forever), Azure for Students ($100 credit), or Hetzner/DigitalOcean (~$5/month) |
-| 2 | **Install Docker** on the server | Same Docker Compose file as local |
-| 3 | **Run the stack**: platform, Redis, Prometheus, Grafana | `docker compose up -d` |
-| 4 | **Get a domain** | e.g. `siddyflags.dev` (~₹500–1,000/year) or a free DuckDNS subdomain |
-| 5 | **Point the domain to the server** | Add DNS **A records**: `grafana.<domain>`, `app.<domain>` (dashboard), `api.<domain>` → server IP |
-| 6 | **Add Caddy** in front | Free automatic **HTTPS** certificates; routes each subdomain to the right container |
-| 7 | **Open the links** | `https://grafana.<domain>`, `https://app.<domain>` |
+| 1 | **Get a free VM** | Oracle Cloud free tier (Ampere ARM, 4 cores / 24 GB RAM, free forever) |
+| 2 | **Install k3s** | A lightweight, fully compatible Kubernetes in one command; comes with Traefik (ingress) |
+| 3 | **Write Kubernetes files** in `deploy/k8s/` | Deployments, Services, StatefulSet (Redis), Ingress; one folder per environment with Kustomize |
+| 4 | **Install Argo CD** and point it at `deploy/k8s/` | One Argo CD `Application` per environment |
+| 5 | **Secrets** | **Sealed Secrets**: encrypted secrets are safe to commit to Git; only the cluster can decrypt them |
+| 6 | **GitHub Actions pipeline** | Test → build multi-arch images (ARM for Oracle) → push to GHCR → bump tag |
+| 7 | **Domain + HTTPS** | e.g. `siddyflags.dev` or free DuckDNS; DNS **A records** → VM IP; **cert-manager** gets free Let's Encrypt certificates |
+| 8 | **Open the links** | `https://app.<domain>` (dashboard), `https://api.<domain>`, `https://grafana.<domain>`, `https://argocd.<domain>` |
 
 **Security rules:**
-1. Make only **Grafana, the dashboard and the API** public. **Prometheus and Redis stay private** (inside Docker's network only).
-2. Use a **strong Grafana admin password**.
+1. Make only **the dashboard, the API, the stream servers, Grafana and Argo CD** public (through the Ingress). **Prometheus and Redis stay private** (cluster-internal Services only).
+2. Use **strong passwords** for Grafana and Argo CD admin.
 3. Turn on Grafana's **anonymous read-only viewer**, so recruiters can look but not change anything.
-4. Keep all passwords in a **`.env` file** on the server, never in GitHub.
+4. **No plain secrets in Git, ever.** Only Sealed Secrets (encrypted) are committed.
+5. Add the VM's public IP to the **Azure SQL firewall**.
+
+**Interview angle:** Argo CD has a sister tool, **Argo Rollouts**, which does canary releases at the Kubernetes level (shifting traffic between pods). Our Canary Engine does it at the **feature flag level** (inside the code, per user) and the **build level** (Traffic Router), with statistical analysis. Being able to compare the two is a strong talking point.
+
+### 17.2 Later Work: Projects (after the project is built)
+
+**The problem today:** flags are grouped only by **environment**. So an SDK with a `beta` key gets **every beta flag**, even flags that belong to other services.
+
+- **Big company:** say 1,000 services with 10 flags each. Then every SDK downloads **10,000 flags (about 2.5 MB)** at start-up, and **every flag change is pushed to every SDK** in that environment. With 3,000 SDKs, one change goes out 3,000 times, even though only one service cares about it.
+- **Many companies sharing one platform:** company A could see company B's flags, which is a data leak.
+
+**The fix: add a "project" level** (the way LaunchDarkly groups flags as Project → Environment → Flags). A project is usually one service, or a small group of services that change together, like `asset-upload` or `payments`.
+
+1. **`projects` table** (id, key, name). Existing flags move to a `default` project in a migration.
+2. **Flags belong to a project + environment.** The unique key becomes `project + environment + flag_key`.
+3. **API keys belong to a project + environment**, for example `ff_asset-upload_beta_...`.
+4. **`/sdk/flags`, `/sdk/evaluate` and `/sdk/metrics`** read the project from the API key and use **only that project's flags**.
+5. **Redis keys include the project:** for example `ff:flags:{project}:{env}`, and the metrics keys too.
+6. **The stream hub groups clients by project + environment**, so a change is pushed **only to that project's SDKs**.
+7. **The dashboard** gets a project picker; the admin routes take `?project=`.
+8. **Teams (optional, for people):** which team owns and can change which projects. This is for permissions, not speed.
+
+**Done when:** an `asset-upload` SDK downloads and receives only `asset-upload` flags, and a key from one project can't read another project's flags (tested).
+
+**Resume point:** "Scoped flags by project + environment, so SDK downloads and live pushes stay small with 10,000+ flags, and tenants are isolated."
 
 ---
 
@@ -784,6 +843,7 @@ During building (Weeks 0–8), **everything runs locally in Docker**: platform, 
 | **Code analysis** | Stale Flag Cleaner with go/ast |
 | **Library (SDK) design** | Simple API, hidden complexity |
 | **Containers + CI/CD** | Docker, Docker Compose, GitHub Actions |
+| **Kubernetes + GitOps** | k3s, Argo CD, Sealed Secrets, cert-manager |
 | **Performance engineering** | Benchmarks, profiling, load tests |
 
 These are the core topics of **system design interviews** at big companies.
@@ -798,5 +858,6 @@ These are the core topics of **system design interviews** at big companies.
 > - Built an **automated canary engine** that promotes releases 1% → 100% on its own and uses **statistical analysis** of error rate, p99 latency and business metrics to **roll back bad releases at the 1–5% stage**, with **0 false rollbacks** in 100 simulated healthy releases.
 > - Built a **stale-flag cleaner** using Go's AST package that detects fully rolled-out flags and opens cleanup pull requests to remove dead code.
 > - Added **traffic-level rollouts** with a Go reverse proxy to split users between old and new service builds.
+> - Deployed on **Kubernetes (k3s)** with **GitOps via Argo CD**: GitHub Actions tests and builds images, and every merge to `main` rolls out automatically.
 
 *(Numbers are targets until proven by benchmarks and load tests.)*

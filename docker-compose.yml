@@ -1,0 +1,63 @@
+# Starts the whole platform locally:  docker compose up --build
+# The database is hosted Azure SQL (settings in .env); everything else runs here.
+# Traffic router (needs two builds to split between):  docker compose --profile router up
+
+x-platform: &platform
+  env_file: .env
+  environment:
+    REDIS_ADDR: redis:6379
+  depends_on:
+    redis: { condition: service_healthy }
+  restart: unless-stopped
+
+services:
+  redis:
+    image: redis:7.4-alpine
+    ports: ["6379:6379"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  api:
+    <<: *platform
+    build: { context: ./platform, args: { CMD: api } }
+    ports: ["8080:8080"]
+
+  stream:
+    <<: *platform
+    build: { context: ./platform, args: { CMD: stream } }
+    ports: ["8081:8081"]
+    depends_on:
+      redis: { condition: service_healthy }
+      api: { condition: service_started } # api runs the migrations
+
+  canary:
+    <<: *platform
+    build: { context: ./platform, args: { CMD: canary } }
+    ports: ["8082:8082"]
+    depends_on:
+      redis: { condition: service_healthy }
+      api: { condition: service_started }
+
+  router:
+    <<: *platform
+    profiles: [router]
+    build: { context: ./platform, args: { CMD: router } }
+    ports: ["8090:8090"]
+    environment:
+      REDIS_ADDR: redis:6379
+      ROUTER_API_URL: http://api:8080
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    volumes: ["./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    ports: ["3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    depends_on: [prometheus]
