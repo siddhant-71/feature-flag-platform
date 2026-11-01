@@ -28,6 +28,31 @@ func TestBucketIsEvenlySpread(t *testing.T) {
 	}
 }
 
+// Every SDK must return exactly these buckets. The Java SDK has the same table
+// (sdk/java/src/test/java/.../BucketTest.java); change both or neither.
+func TestBucketGoldenValues(t *testing.T) {
+	cases := []struct {
+		flag, user string
+		want       int
+	}{
+		{"upi-autopay", "rahul123", 35},
+		{"upi-autopay", "ravi123", 11},
+		{"new-payment-2026-11-01", "u1", 8},
+		{"new-payment-2026-11-01", "user-42", 70},
+		{"dark-mode", "", 19},
+		{"a", "b", 44},
+		{"search-v2", "रवि", 62},
+		{"search-v2", "émile@example.com", 94},
+		{"cart-2026-11-01", "9f8e7d6c5b4a", 59},
+		{"x", "0", 21},
+	}
+	for _, c := range cases {
+		if got := Bucket(c.flag, c.user); got != c.want {
+			t.Errorf("Bucket(%q, %q) = %d, want %d", c.flag, c.user, got, c.want)
+		}
+	}
+}
+
 func TestRaisingPercentageNeverKicksAnyoneOut(t *testing.T) {
 	f := Flag{Key: "upi-autopay", Enabled: true}
 	for i := 0; i < 10_000; i++ {

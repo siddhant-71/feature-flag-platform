@@ -712,11 +712,10 @@ RealTimeBid/
 │   │   └── audit/               ← audit log
 │   └── migrations/              ← database table scripts
 │
-├── sdk/                         ← the SDK (Go module)
-│   ├── client.go                ← IsEnabled(), memory copy
-│   ├── stream.go                ← SSE listener
-│   ├── hash.go                  ← user → number (0–99)
-│   └── openfeature/             ← OpenFeature provider
+├── sdk/
+│   ├── java/                    ← ✅ Java SDK (Maven, Java 17+): FlagClient, memory copy, SSE listener,
+│   │                               health reports, hash (same golden values as Go)
+│   └── go/                      ← Go SDK (later; the Traffic Router will use it)
 │
 ├── cleaner/                     ← Stale Flag Cleaner (go/ast)
 │

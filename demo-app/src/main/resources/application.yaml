@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: demo-app
+
+# 8080 is taken by the platform's api, 9090 by Prometheus
+server:
+  port: 8085
+
+# Where our feature flag platform runs (in Docker: FF_API_URL / FF_STREAM_URL override these)
+ff:
+  api-url: http://localhost:8080
+  stream-url: http://localhost:8081
+  api-key: ${FF_API_KEY:}   # from POST /api/keys; set it as an environment variable, never here
+
+# Make feature D's new version bad on purpose, to watch the canary roll it back
+demo:
+  feature-d:
+    error-rate: 0.0   # e.g. 0.3 = D-New fails 30% of the time
+    slow-ms: 0        # e.g. 300 = D-New takes 300 ms longer

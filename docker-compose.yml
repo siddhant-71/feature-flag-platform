@@ -50,6 +50,29 @@ services:
       REDIS_ADDR: redis:6379
       ROUTER_API_URL: http://api:8080
 
+  # Sample Spring Boot app that uses our Java SDK:  docker compose --profile demo up --build
+  # Needs FF_API_KEY in .env (an SDK key from POST /api/keys).
+  demo-app:
+    profiles: [demo]
+    build:
+      context: ./demo-app
+      additional_contexts:
+        sdk: ./sdk/java   # the Dockerfile builds the SDK first
+    ports: ["8085:8085"]
+    environment:
+      FF_API_URL: http://api:8080
+      FF_STREAM_URL: http://stream:8081
+      FF_API_KEY: ${FF_API_KEY:-}   # only this key, not the whole .env (the app doesn't need DB passwords)
+    depends_on:
+      api: { condition: service_started }
+      stream: { condition: service_started }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8085/actuator/health"]
+      interval: 10s
+      retries: 10
+      start_period: 30s
+
   prometheus:
     image: prom/prometheus:v2.55.1
     volumes: ["./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
