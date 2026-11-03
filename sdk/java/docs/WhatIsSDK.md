@@ -118,7 +118,7 @@ All in `src/main/java/io/github/siddhant71/featureflag/`.
 - `enabled = false` or `deleted = true` → everyone gets old.
 
 **`Bucket`**
-- FNV-1a hash of `"flagKey:userId"`, then `% 100`.
+- FNV-1a hash of `"flagKey:userId"`, then `% 100`. Full explanation with a worked example: [HashingAlgorithm.md](HashingAlgorithm.md).
 - The Go platform, the router and `/sdk/evaluate` use the exact same math, so everyone agrees on who gets new.
 
 **`StreamListener`**
