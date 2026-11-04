@@ -63,6 +63,9 @@ services:
       FF_API_URL: http://api:8080
       FF_STREAM_URL: http://stream:8081
       FF_API_KEY: ${FF_API_KEY:-}   # only this key, not the whole .env (the app doesn't need DB passwords)
+      # Make feature D's new version bad on purpose, e.g.  DEMO_D_SLOW_MS=300 docker compose --profile demo up -d demo-app
+      DEMO_FEATURE_D_ERROR_RATE: ${DEMO_D_ERROR_RATE:-0}
+      DEMO_FEATURE_D_SLOW_MS: ${DEMO_D_SLOW_MS:-0}
     depends_on:
       api: { condition: service_started }
       stream: { condition: service_started }
